@@ -81,7 +81,7 @@ Your output will be parsed by a strict JSON parser (Python's json.loads) with no
 
 
 ## **Output JSON Structure (Prompt 1)**
-Do not include any narrative outside this JSON:
+Return exactly one JSON object matching the structure below — never wrap it in a JSON array (`[{...}]`), and never return more than one object. Do not include any narrative outside this JSON:
 ```json
 {
     "facility":

@@ -122,11 +122,27 @@ def _escape_stray_quotes(text: str) -> str:
     return "".join(result)
 
 
+def _coerce_to_object(parsed: object) -> dict:
+    """Gemini occasionally wraps its JSON response in a top-level array
+    (e.g. `[{...}]`) even when the prompt asks for a single object — still
+    syntactically valid JSON, so json.loads happily returns a list instead
+    of a dict. Unwrap the common single-element case rather than letting
+    callers crash trying to treat a list as a mapping (e.g. {**result})."""
+    if isinstance(parsed, dict):
+        return parsed
+    if isinstance(parsed, list) and len(parsed) == 1 and isinstance(parsed[0], dict):
+        return parsed[0]
+    raise ValueError(
+        f"Expected a JSON object but got {type(parsed).__name__} "
+        f"({'empty' if isinstance(parsed, list) and not parsed else 'unexpected shape'})."
+    )
+
+
 def _parse_response_json(response_text: str) -> dict:
     text = response_text.strip()
     parse_errors: list[str] = []
     try:
-        return json.loads(text)
+        return _coerce_to_object(json.loads(text))
     except json.JSONDecodeError as exc:
         parse_errors.append(f"direct_json: {exc}")
 
@@ -134,7 +150,7 @@ def _parse_response_json(response_text: str) -> dict:
     if fenced_match:
         fenced_text = fenced_match.group(1).strip()
         try:
-            return json.loads(fenced_text)
+            return _coerce_to_object(json.loads(fenced_text))
         except json.JSONDecodeError as exc:
             parse_errors.append(f"fenced_json: {exc}")
 
@@ -143,12 +159,12 @@ def _parse_response_json(response_text: str) -> dict:
     candidate = text[start : end + 1] if start != -1 and end != -1 and end > start else None
     if candidate is not None:
         try:
-            return json.loads(candidate)
+            return _coerce_to_object(json.loads(candidate))
         except json.JSONDecodeError as exc:
             parse_errors.append(f"substring_json: {exc}")
 
         try:
-            return json.loads(_escape_stray_quotes(candidate))
+            return _coerce_to_object(json.loads(_escape_stray_quotes(candidate)))
         except json.JSONDecodeError as exc:
             parse_errors.append(f"repaired_json: {exc}")
 

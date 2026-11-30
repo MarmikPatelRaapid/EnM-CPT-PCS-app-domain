@@ -120,7 +120,7 @@ Your output will be parsed by a strict JSON parser (Python's json.loads) with no
 
 
 ### **Output JSON Structure**
-Do not include any text outside this JSON:
+Return exactly one JSON object matching the structure below — never wrap it in a JSON array (`[{...}]`), and never return more than one object. Do not include any text outside this JSON:
 ```json
 {
     "self_limited_minor_problem":
