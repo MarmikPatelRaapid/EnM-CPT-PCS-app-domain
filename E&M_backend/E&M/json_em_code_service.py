@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import json
 import logging
+import re
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
@@ -111,10 +112,53 @@ def _read_time(payload: Dict[str, Any], section: str) -> Optional[int]:
         raise ValueError(f"Invalid numeric value '{value}' for '{section}.time_in_mins'.") from exc
 
 
+DEFAULT_FACILITY_TYPE = "Office or Other Outpatient Services"
+DEFAULT_SERVICE_TYPE = "Office or Other Outpatient Visit"
+DEFAULT_PATIENT_TYPE = "New Patient"
+
+# Values the extraction model emits when a field wasn't documented. Compared
+# after casefolding and collapsing spaces/underscores/hyphens to single spaces.
+# "N/A" is deliberately absent: it's a real patient_type in the mapping CSV
+# (e.g. Physician Direction of EMS), so it must still match those rows.
+_MISSING_CATEGORICAL_VALUES = {
+    "",
+    "none",
+    "null",
+    "nil",
+    "not found",
+    "notfound",
+    "not available",
+    "not documented",
+    "not specified",
+    "not mentioned",
+    "unknown",
+    "unspecified",
+}
+
+
+def _categorical_or_default(payload: Dict[str, Any], section: str, field: str, default: str) -> str:
+    """Return the model's value for ``payload[section][field]``, or ``default``
+    when it is missing, null, blank, or a "not found"-style placeholder.
+
+    Without this, a placeholder such as "Not_Found" reached the mapper as a
+    literal filter value, matched no CSV row, and produced no code at all.
+    """
+    node = payload.get(section)
+    value = node.get(field) if isinstance(node, dict) else None
+    if value is None:
+        return default
+    text = str(value).strip()
+    key = re.sub(r"[\s_\-]+", " ", text.casefold()).strip()
+    if key in _MISSING_CATEGORICAL_VALUES or not any(ch.isalnum() for ch in key):
+        LOGGER.info("%s.%s is %r; defaulting to %r.", section, field, value, default)
+        return default
+    return text
+
+
 def extract_lookup_inputs_from_payload(payload: Dict[str, Any]) -> Dict[str, Optional[Any]]:
-    facility_type = payload.get("facility", {}).get("facility_type")
-    service_type = payload.get("service", {}).get("service_type")
-    patient_type = payload.get("patient", {}).get("patient_type")
+    facility_type = _categorical_or_default(payload, "facility", "facility_type", DEFAULT_FACILITY_TYPE)
+    service_type = _categorical_or_default(payload, "service", "service_type", DEFAULT_SERVICE_TYPE)
+    patient_type = _categorical_or_default(payload, "patient", "patient_type", DEFAULT_PATIENT_TYPE)
 
     # Both times are passed through; the mapping sheet decides per row whether
     # physician time, staff time, or either applies (Phy/Staff Time Min/Max).

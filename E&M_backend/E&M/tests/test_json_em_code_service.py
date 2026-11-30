@@ -11,6 +11,58 @@ class TestJsonEMCodeService(unittest.TestCase):
     def setUp(self) -> None:
         self.client = TestClient(app)
 
+    def test_missing_categorical_values_fall_back_to_office_new_patient(self) -> None:
+        for missing in [None, "", "   ", "Not_Found", "Not found", "NOT-FOUND", "null", "None", "unknown", "-"]:
+            with self.subTest(missing=missing):
+                payload = {
+                    "facility": {"facility_type": missing},
+                    "service": {"service_type": missing},
+                    "patient": {"patient_type": missing},
+                }
+                result = extract_lookup_inputs_from_payload(payload)
+                self.assertEqual(result["facility_type"], "Office or Other Outpatient Services")
+                self.assertEqual(result["service_type"], "Office or Other Outpatient Visit")
+                self.assertEqual(result["patient_type"], "New Patient")
+
+    def test_absent_sections_fall_back_to_defaults(self) -> None:
+        for payload in [{}, {"facility": None, "service": "x", "patient": {}}]:
+            with self.subTest(payload=payload):
+                result = extract_lookup_inputs_from_payload(payload)
+                self.assertEqual(result["facility_type"], "Office or Other Outpatient Services")
+                self.assertEqual(result["service_type"], "Office or Other Outpatient Visit")
+                self.assertEqual(result["patient_type"], "New Patient")
+
+    def test_real_categorical_values_are_kept(self) -> None:
+        payload = {
+            "facility": {"facility_type": " Telemedicine Services "},
+            "service": {"service_type": "Synchronous Audio-Video"},
+            "patient": {"patient_type": "Established Patient"},
+        }
+        result = extract_lookup_inputs_from_payload(payload)
+        self.assertEqual(result["facility_type"], "Telemedicine Services")
+        self.assertEqual(result["service_type"], "Synchronous Audio-Video")
+        self.assertEqual(result["patient_type"], "Established Patient")
+
+    def test_na_patient_type_is_not_treated_as_missing(self) -> None:
+        # "N/A" is a real patient_type in the mapping CSV (EMS direction rows).
+        result = extract_lookup_inputs_from_payload({"patient": {"patient_type": "N/A"}})
+        self.assertEqual(result["patient_type"], "N/A")
+
+    def test_resolve_with_not_found_patient_type_returns_new_patient_code(self) -> None:
+        from json_em_code_service import resolve_codes_from_payload
+
+        payload = {
+            "facility": {"facility_type": "Not_Found"},
+            "service": {"service_type": ""},
+            "patient": {"patient_type": "Not_Found"},
+            "physician_time_spent_with_patient": {"time_in_mins": "Not found"},
+            "staff_time_spent_with_patient": {"time_in_mins": "Not found"},
+        }
+        result = resolve_codes_from_payload(payload)
+        self.assertEqual(result["mapper_filters"]["patient_type"], "New Patient")
+        self.assertTrue(result["codes"])
+        self.assertTrue(all(code.startswith("9920") for code in result["codes"]), result["codes"])
+
     def test_both_physician_and_staff_times_are_passed_through(self) -> None:
         payload = {
             "facility": {"facility_type": "Facility A"},
